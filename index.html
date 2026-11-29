@@ -451,13 +451,6 @@
                 <select id="subjectSelect" class="input" disabled><option value="">Select subject</option></select>
               </div>
 
-              <!-- Language subjects use their prescribed book before chapter selection. -->
-              <div id="booksField" class="field full hidden">
-                <label class="label" for="bookSelect">Book Name <span class="required">*</span></label>
-                <select id="bookSelect" class="input" disabled><option value="">Select book</option></select>
-                <div class="hint">Choose the prescribed book first; its chapter list will appear below.</div>
-              </div>
-
               <!-- Offline-only: intentionally placed BEFORE Books / Units / Chapters. -->
               <div id="marksField" class="field full hidden">
                 <label class="label" for="marksSelect">Maximum Marks <span class="required">*</span></label>
@@ -469,7 +462,20 @@
                   <option value="70">70 Marks</option>
                   <option value="80">80 Marks</option>
                 </select>
-                <div class="marks-order-note">↳ Select marks first — the unit / chapter selectors unlock with the correct CBSE chapter rule.</div>
+                <div class="marks-order-note">↳ Choose marks to apply the chapter rule. Tests above 20 marks can include multiple books.</div>
+              </div>
+
+              <!-- Subjects with multiple books can use more than one for offline tests over 20 marks. -->
+              <div id="booksField" class="field full hidden">
+                <label class="label" id="booksLabel" for="bookSelect">Book Name <span class="required">*</span></label>
+                <select id="bookSelect" class="input" disabled><option value="">Select book</option></select>
+                <div class="multi-select hidden" id="booksSelect">
+                  <button type="button" class="multi-trigger" id="booksTrigger" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="booksLabel" disabled>
+                    <span class="selection-text"><span class="placeholder">Select books…</span></span><span class="multi-chevron">⌄</span>
+                  </button>
+                  <div class="select-menu" id="booksMenu" role="listbox" aria-label="Books" aria-multiselectable="true"></div>
+                </div>
+                <div class="hint" id="booksHint">Choose a book first; its chapters will appear below.</div>
               </div>
 
               <!-- Unit-based subjects: select Units before their actual Chapters. -->
@@ -1876,7 +1882,7 @@
       testType: 'online',
       className: '',
       subject: '',
-      book: '',
+      books: [],
       maximumMarks: '',
       // Units and Chapters are stored separately for every unit-based subject.
       units: [],
@@ -1928,6 +1934,10 @@
       const config = getSubjectConfig();
       return usesBookChapterHierarchy() ? Object.keys(config?.books || {}) : [];
     }
+    function allowsMultipleBooks() {
+      return usesBookChapterHierarchy() && selectedBookOptions().length > 1 &&
+        state.testType === 'offline' && Number(state.maximumMarks) > 20;
+    }
     function selectedUnitOptions() {
       const config = getSubjectConfig();
       return usesUnitChapterHierarchy() ? Object.keys(config?.groups || {}) : [];
@@ -1935,7 +1945,7 @@
     function selectedChapterOptions() {
       const config = getSubjectConfig();
       if (!config) return [];
-      if (usesBookChapterHierarchy()) return config.books?.[state.book] || [];
+      if (usesBookChapterHierarchy()) return [...new Set(state.books.flatMap((book) => config.books?.[book] || []))];
       if (usesUnitChapterHierarchy()) return state.units.flatMap((unit) => config.groups?.[unit] || []);
       return Object.keys(config.groups || {});
     }
@@ -1957,7 +1967,7 @@
     function chapterRuleStatus() {
       const rule = currentMarkRule();
       if (!rule) return '';
-      if (usesBookChapterHierarchy() && !state.book) return 'Select a book name first to unlock its chapter list.';
+      if (usesBookChapterHierarchy() && !state.books.length) return 'Select a book name first to unlock its chapter list.';
       if (usesUnitChapterHierarchy() && !state.units.length) return 'Select one or more units first to unlock their chapter names.';
       const count = state.chapters.length;
       if (count < rule.min) {
@@ -1986,7 +1996,7 @@
       const missing = [];
       if (!state.className) missing.push('class');
       if (!state.subject) missing.push('subject');
-      if (usesBookChapterHierarchy() && !state.book) missing.push('book name');
+      if (usesBookChapterHierarchy() && !state.books.length) missing.push('book name');
       if (state.testType === 'offline' && !state.maximumMarks) missing.push('maximum marks');
       if (usesUnitChapterHierarchy() && !state.units.length) missing.push('units');
       if (!state.chapters.length) missing.push('chapters');
@@ -2048,7 +2058,7 @@
       if (state.testType !== 'offline') {
         ruleContainer.className = 'hint';
         if (!state.subject) ruleContainer.textContent = 'Choose a subject to see available chapters.';
-        else if (usesBookChapterHierarchy() && !state.book) ruleContainer.textContent = 'Select a book name first to reveal its chapters.';
+        else if (usesBookChapterHierarchy() && !state.books.length) ruleContainer.textContent = 'Select a book name first to reveal its chapters.';
         else if (usesUnitChapterHierarchy() && !state.units.length) ruleContainer.textContent = 'Select one or more units first to reveal their chapters.';
         else if (usesChapterTopicHierarchy() && !state.chapters.length) ruleContainer.textContent = 'Select one or more chapters first to reveal their topics.';
         else ruleContainer.textContent = 'Select one or more chapters for your paper.';
@@ -2070,6 +2080,7 @@
       const subjectSelect = document.getElementById('subjectSelect');
       const booksField = document.getElementById('booksField');
       const bookSelect = document.getElementById('bookSelect');
+      const booksSelect = document.getElementById('booksSelect');
       const marksField = document.getElementById('marksField');
       const unitsField = document.getElementById('unitsField');
       const topicsField = document.getElementById('topicsField');
@@ -2107,7 +2118,7 @@
       // required to generate an offline paper and immediately apply the cap.
       const scopeLocked = !state.subject;
       const unitsLocked = scopeLocked;
-      const chaptersLocked = scopeLocked || (unitBased && !state.units.length) || (bookBased && !state.book);
+      const chaptersLocked = scopeLocked || (unitBased && !state.units.length) || (bookBased && !state.books.length);
       const rule = currentMarkRule();
 
       // Every subject declares its own hierarchy in the syllabus schema:
@@ -2115,9 +2126,18 @@
       booksField.classList.toggle('hidden', !bookBased);
       unitsField.classList.toggle('hidden', !unitBased);
       topicsField.classList.toggle('hidden', !topicBased);
+      const multiBook = allowsMultipleBooks();
       setOptions(bookSelect, bookOptions, 'Select book name');
-      bookSelect.disabled = !bookBased || !state.subject;
-      bookSelect.value = state.book;
+      bookSelect.classList.toggle('hidden', multiBook);
+      bookSelect.disabled = !bookBased || !state.subject || multiBook;
+      bookSelect.value = state.books[0] || '';
+      booksSelect.classList.toggle('hidden', !multiBook);
+      document.getElementById('booksLabel').htmlFor = multiBook ? 'booksTrigger' : 'bookSelect';
+      document.getElementById('booksHint').textContent = multiBook
+        ? 'Select one or more books; chapters from all selected books will appear below.'
+        : 'Choose a book first; its chapters will appear below. For offline tests above 20 marks, multiple books can be selected.';
+      renderTrigger('books', state.books, 'Select one or more books…', !multiBook);
+      renderMenu('books', bookOptions, state.books, { disabled: !multiBook });
       document.getElementById('chaptersLabel').innerHTML = `Chapters <span class="required">*</span>`;
 
       renderTrigger('units', state.units, unitBased && !state.subject ? 'Select a subject first…' : 'Select units…', !unitBased || unitsLocked);
@@ -2125,7 +2145,7 @@
 
       let chapterPlaceholder = 'Select chapters…';
       if (!state.subject) chapterPlaceholder = 'Select a subject first…';
-      else if (bookBased && !state.book) chapterPlaceholder = 'Select a book name first…';
+      else if (bookBased && !state.books.length) chapterPlaceholder = 'Select a book name first…';
       else if (unitBased && !state.units.length) chapterPlaceholder = 'Select units first…';
       else if (state.testType === 'offline' && !state.maximumMarks) chapterPlaceholder = 'Select chapters (choose marks before generating)…';
       renderTrigger('chapters', state.chapters, chapterPlaceholder, chaptersLocked);
@@ -2177,7 +2197,7 @@
       state.maximumMarks = '';
       // Start a fresh scope when changing delivery mode so selections stay clear
       // and the chosen marks rule can be applied predictably.
-      state.book = '';
+      state.books = [];
       state.units = [];
       state.chapters = [];
       state.topics = [];
@@ -2199,7 +2219,7 @@
       } else {
         state[key] = selected.filter((item) => item !== value);
       }
-      if (key === 'units') {
+      if (key === 'books' || key === 'units') {
         // A chapter is valid only while one of its parent units remains selected.
         const availableChapters = new Set(selectedChapterOptions());
         state.chapters = state.chapters.filter((chapter) => availableChapters.has(chapter));
@@ -2226,14 +2246,21 @@
       if (usesBookChapterHierarchy()) {
         return {
           syllabus_hierarchy: 'books_to_chapters',
-          book_name: state.book,
-          book: state.book,
+          // Preserve the original string fields for existing workflows, while
+          // providing structured multi-book fields for book-aware backends.
+          book_name: state.books.join(', '),
+          book: state.books.join(', '),
+          books: [...state.books],
+          selected_books: [...state.books],
+          book_chapter_map: Object.fromEntries(state.books.map((book) => [
+            book, (getSubjectConfig()?.books?.[book] || []).filter((chapter) => state.chapters.includes(chapter))
+          ])),
           units: [],
           chapters: state.chapters,
           // Keep actual chapter names in the legacy topics field too, so the
           // existing webhook remains compatible while it adopts book_name.
           topics: state.chapters,
-          selected_book: state.book,
+          selected_book: state.books.join(', '),
           selected_chapters: state.chapters,
           selected_topics: state.chapters
         };
@@ -2466,22 +2493,32 @@
     document.getElementById('offlineMode').addEventListener('click', () => setTestType('offline'));
     document.getElementById('classSelect').addEventListener('change', (event) => {
       state.className = event.target.value;
-      state.subject = ''; state.book = ''; state.units = []; state.chapters = []; state.topics = []; state.questionTypes = []; state.adjustmentNote = '';
+      state.subject = ''; state.books = []; state.units = []; state.chapters = []; state.topics = []; state.questionTypes = []; state.adjustmentNote = '';
       closeMenus(); clearError(); renderConfiguration();
     });
     document.getElementById('subjectSelect').addEventListener('change', (event) => {
       state.subject = event.target.value;
-      state.book = ''; state.units = []; state.chapters = []; state.topics = []; state.questionTypes = []; state.adjustmentNote = '';
+      state.books = []; state.units = []; state.chapters = []; state.topics = []; state.questionTypes = []; state.adjustmentNote = '';
       closeMenus(); clearError(); renderConfiguration();
     });
     document.getElementById('bookSelect').addEventListener('change', (event) => {
-      state.book = event.target.value;
-      state.chapters = []; state.topics = []; state.adjustmentNote = '';
+      state.books = event.target.value ? [event.target.value] : [];
+      const availableChapters = new Set(selectedChapterOptions());
+      state.chapters = state.chapters.filter((chapter) => availableChapters.has(chapter));
+      state.topics = []; state.adjustmentNote = '';
       closeMenus(); clearError(); renderConfiguration();
     });
     document.getElementById('marksSelect').addEventListener('change', (event) => {
       state.maximumMarks = event.target.value;
       state.adjustmentNote = '';
+      // A 20-mark test (or no marks yet) supports only one book. Retain the
+      // first selected book and any of its chapters when the rule changes.
+      if (!allowsMultipleBooks() && state.books.length > 1) {
+        state.books = state.books.slice(0, 1);
+        const availableChapters = new Set(selectedChapterOptions());
+        state.chapters = state.chapters.filter((chapter) => availableChapters.has(chapter));
+        state.adjustmentNote = 'Only the first selected book was kept because multiple books require an offline test above 20 marks.';
+      }
       normalizeChapterSelectionForRule();
       closeMenus(); clearError(); renderConfiguration();
     });
